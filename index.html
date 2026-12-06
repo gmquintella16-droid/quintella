@@ -164,8 +164,8 @@
     // 2. Rode o arquivo supabase_schema.sql no SQL Editor
     // 3. Em Supabase > Settings > API, copie a Project URL e a chave anon (NUNCA a service_role)
     // 4. Cole abaixo, no lugar de COLE_AQUI_...
-    const SUPABASE_URL = "COLE_AQUI_SUA_PROJECT_URL";
-    const SUPABASE_ANON_KEY = "COLE_AQUI_SUA_ANON_KEY";
+    const SUPABASE_URL = "https://svxorzlbkoilkydbtruxr.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_hXggVhEzHTPTeUNoHcwiLg_wjV-JKLR";
     const SUPABASE_CONFIGURADO = SUPABASE_URL.startsWith("http") && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
     let supabase = null;
     if (SUPABASE_CONFIGURADO && window.supabase) {
