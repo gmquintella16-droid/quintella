@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix7)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix8)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="atualizarApp()">🔄 ATUALIZAR</button>
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
@@ -116,7 +116,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix7)' ? 'Diagnóstico (v20261206-fix7): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix8)' ? 'Diagnóstico (v20261206-fix8): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -637,16 +637,47 @@ window.__diag('JS ok, trocar ok');
         location.href = url + '?v=' + Date.now();
     }
     
+    // Envia o backup importado para o Supabase SUBSTITUINDO o que está no banco.
+    // Sem isso, o backup ficava só no celular e o próximo ATUALIZAR baixava
+    // de novo a versão antiga do banco por cima dele.
+    async function substituirBancoComLocal() {
+        if (!sbClient) return false;
+        try {
+            setStatusBanco('Banco: enviando backup para o Supabase...');
+            // Apaga o conteúdo antigo (itens de salão primeiro, por causa das chaves).
+            // Se algum delete falhar (ex.: peça ligada a uma venda registrada),
+            // continua mesmo assim e o upsert abaixo garante os dados do backup.
+            await sbClient.from('salao_itens').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+            await sbClient.from('saloes').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+            await sbClient.from('produtos').delete().neq('id', -1);
+            await sbClient.from('custos').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+            salaoIds = {};
+            await sincronizarSupabase();
+            setStatusBanco('Banco: Supabase conectado ✓ — backup enviado');
+            try { window.__diag('Backup enviado ao Supabase'); } catch (_) {}
+            return true;
+        } catch (e) {
+            console.warn('Enviar backup:', e);
+            setStatusBanco('Banco: erro ao enviar backup — ' + (e.message || e));
+            return false;
+        }
+    }
+
     function importar(i) {
         const r = new FileReader();
-        r.onload = (e) => {
+        r.onload = async (e) => {
             const d = JSON.parse(e.target.result);
             dC = d.dC || []; dE = d.dE || []; dS = d.dS || {};
             localStorage.setItem('dC', JSON.stringify(dC));
             localStorage.setItem('dE', JSON.stringify(dE));
             localStorage.setItem('dS', JSON.stringify(dS));
             render();
-            alert("✅ Backup carregado e salvo com sucesso!");
+            if (sbClient) {
+                const ok = await substituirBancoComLocal();
+                alert(ok ? "✅ Backup carregado e enviado para o Supabase!" : "⚠️ Backup carregado no celular, mas falhou ao enviar para o Supabase. Tente de novo.");
+            } else {
+                alert("✅ Backup carregado no celular (sem conexão com o Supabase agora — ele envia quando conectar).");
+            }
         };
         r.readAsText(i.files[0]);
     }
