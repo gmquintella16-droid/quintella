@@ -87,12 +87,21 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix8)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix9)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="atualizarApp()">🔄 ATUALIZAR</button>
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
         <button class="btn-backup" onclick="document.getElementById('imp').click()">📤 ABRIR</button>
         <input type="file" id="imp" style="display:none" onchange="importar(this)">
+    </div>
+
+    <!-- Mensagem grande no meio da tela (confirmação do backup, com botão OK) -->
+    <div id="modalMsg" style="display:none; position:fixed; left:0; top:0; right:0; bottom:0; background:rgba(0,0,0,0.8); z-index:9999; align-items:center; justify-content:center;">
+        <div style="background:#1c1c1c; border:2px solid #d4af37; border-radius:18px; padding:26px 20px; margin:20px; width:320px; max-width:85%; text-align:center; box-shadow:0 10px 40px rgba(0,0,0,0.8);">
+            <div id="modalTitulo" style="font-size:21px; font-weight:bold; color:#d4af37; margin-bottom:14px;"></div>
+            <div id="modalTexto" style="font-size:16px; line-height:1.5; color:#fff; margin-bottom:22px;"></div>
+            <button id="modalOk" onclick="fecharMsg()" style="background:#d4af37; color:#000; border:none; border-radius:12px; padding:13px 46px; font-size:18px; font-weight:bold;">OK</button>
+        </div>
     </div>
     
     <input type="file" id="edit_foto_input" style="display:none" accept="image/*">
@@ -116,7 +125,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix8)' ? 'Diagnóstico (v20261206-fix8): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix9)' ? 'Diagnóstico (v20261206-fix9): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -663,6 +672,15 @@ window.__diag('JS ok, trocar ok');
         }
     }
 
+    // Mensagem grande no meio da tela, com botão OK (substitui o alert do navegador).
+    function mostrarMsg(titulo, texto, mostrarOk) {
+        document.getElementById('modalTitulo').textContent = titulo;
+        document.getElementById('modalTexto').textContent = texto;
+        document.getElementById('modalOk').style.display = (mostrarOk === false) ? 'none' : 'inline-block';
+        document.getElementById('modalMsg').style.display = 'flex';
+    }
+    function fecharMsg() { document.getElementById('modalMsg').style.display = 'none'; }
+
     function importar(i) {
         const r = new FileReader();
         r.onload = async (e) => {
@@ -673,10 +691,12 @@ window.__diag('JS ok, trocar ok');
             localStorage.setItem('dS', JSON.stringify(dS));
             render();
             if (sbClient) {
+                mostrarMsg('⏳ Enviando backup...', 'Enviando ' + dE.length + ' peças para o Supabase. Aguarde...', false);
                 const ok = await substituirBancoComLocal();
-                alert(ok ? "✅ Backup carregado e enviado para o Supabase!" : "⚠️ Backup carregado no celular, mas falhou ao enviar para o Supabase. Tente de novo.");
+                if (ok) mostrarMsg('✅ Backup enviado!', dE.length + ' peças foram enviadas para o Supabase. Agora é só apertar ATUALIZAR no outro celular.', true);
+                else mostrarMsg('⚠️ Não consegui enviar', 'O backup ficou salvo neste celular, mas não subiu para o Supabase. Verifique a internet e tente de novo.', true);
             } else {
-                alert("✅ Backup carregado no celular (sem conexão com o Supabase agora — ele envia quando conectar).");
+                mostrarMsg('✅ Backup carregado', dE.length + ' peças carregadas neste celular. Sem conexão com o Supabase agora — ele envia quando conectar.', true);
             }
         };
         r.readAsText(i.files[0]);
