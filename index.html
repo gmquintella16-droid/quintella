@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix4)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix5)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
         <button class="btn-backup" onclick="document.getElementById('imp').click()">📤 ABRIR</button>
@@ -115,7 +115,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix4)' ? 'Diagnóstico (v20261206-fix4): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix5)' ? 'Diagnóstico (v20261206-fix5): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -208,7 +208,7 @@ window.__diag('JS ok, trocar ok');
     // 2. Rode o arquivo supabase_schema.sql no SQL Editor
     // 3. Em Supabase > Settings > API, copie a Project URL e a chave anon (NUNCA a service_role)
     // 4. Cole abaixo, no lugar de COLE_AQUI_...
-    const SUPABASE_URL = "https://svxorzlbkoilkydbtruxr.sbClient.co";
+    const SUPABASE_URL = "https://svxorlzbkoikydbtrxur.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_hXggVhEzHTPTeUNoHcwiLg_wjV-JKLR";
     const SUPABASE_CONFIGURADO = SUPABASE_URL.startsWith("http") && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
     let sbClient = null;
@@ -222,11 +222,11 @@ window.__diag('JS ok, trocar ok');
             function fim(ok) { if (!done) { done = true; resolve(ok); } }
             setTimeout(function() { fim(!!window.supabase); }, 8000);
             var s = document.createElement('script');
-            s.src = 'https://cdn.jsdelivr.net/npm/@sbClient/sbClient-js@2';
+            s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
             s.onload = function() { fim(!!window.supabase); };
             s.onerror = function() {
                 var s2 = document.createElement('script');
-                s2.src = 'https://unpkg.com/@sbClient/sbClient-js@2';
+                s2.src = 'https://unpkg.com/@supabase/supabase-js@2';
                 s2.onload = function() { fim(!!window.supabase); };
                 s2.onerror = function() { fim(false); };
                 document.head.appendChild(s2);
