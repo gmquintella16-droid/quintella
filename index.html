@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0, viewport-fit=cover">
     <title>Quintella Diamond</title>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- Supabase JS carrega dinamicamente no script principal (com fallback de CDN) -->
     <style>
         :root { --ouro: #d4af37; --fundo-app: #f4f4f4; --verde: #2ecc71; --azul: #3498db; --vermelho: #e74c3c; --roxo: #9b59b6; }
         body { font-family: -apple-system, system-ui, sans-serif; background: var(--fundo-app); margin: 0; padding: 10px; padding-top: env(safe-area-inset-top); }
@@ -74,6 +74,7 @@
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix2)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
         <button class="btn-backup" onclick="document.getElementById('imp').click()">📤 ABRIR</button>
@@ -94,6 +95,36 @@
         <button class="btn-menu" onclick="trocar(5, this)" style="background:var(--roxo); color:white">💸 VENDA</button>
         <button class="btn-menu" onclick="trocar(3, this)">SALÕES</button>
     </div>
+
+
+<script>
+// Script leve: troca de abas e diagnostico. Roda antes do script grande,
+// para as abas funcionarem mesmo que o script grande falhe.
+window.__diag = function(msg) {
+    var el = document.getElementById('diag');
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix2)' ? 'Diagnóstico (v20261206-fix2): ' : el.textContent + ' | ') + msg;
+};
+window.addEventListener('error', function(e) {
+    try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
+});
+function trocar(n, btn) {
+    try {
+        document.querySelectorAll('.secao').forEach(function(s) { s.classList.remove('active'); });
+        document.querySelectorAll('.btn-menu').forEach(function(b) { b.classList.remove('active'); });
+        var aba = document.getElementById('aba' + n);
+        if (aba) aba.classList.add('active');
+        if (btn) btn.classList.add('active');
+        if (typeof render === 'function') { try { render(); } catch (e) { console.warn('render:', e); } }
+    } catch (e) { console.warn('trocar:', e); }
+}
+window.trocar = trocar;
+(function ligarMenuLeve() {
+    var ns = [1, 2, 4, 5, 3];
+    var botoes = document.querySelectorAll('.btn-menu');
+    botoes.forEach(function(b, i) { b.addEventListener('click', function() { trocar(ns[i], b); }); });
+})();
+window.__diag('JS ok, trocar ok');
+</script>
 
     <div id="aba1" class="secao active">
         <div class="form-box">
@@ -168,15 +199,49 @@
     const SUPABASE_ANON_KEY = "sb_publishable_hXggVhEzHTPTeUNoHcwiLg_wjV-JKLR";
     const SUPABASE_CONFIGURADO = SUPABASE_URL.startsWith("http") && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
     let supabase = null;
-    if (SUPABASE_CONFIGURADO && window.supabase) {
-        try { supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY); } catch(e) { console.warn("Supabase não iniciou:", e); supabase = null; }
+    // Carrega a biblioteca do Supabase sem travar a pagina: jsdelivr, com
+    // fallback para unpkg e timeout de 8s. Se nenhum CDN responder, o app
+    // continua funcionando so com os dados locais.
+    function carregarLibSupabase() {
+        return new Promise(function(resolve) {
+            if (window.supabase) return resolve(true);
+            var done = false;
+            function fim(ok) { if (!done) { done = true; resolve(ok); } }
+            setTimeout(function() { fim(!!window.supabase); }, 8000);
+            var s = document.createElement('script');
+            s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+            s.onload = function() { fim(!!window.supabase); };
+            s.onerror = function() {
+                var s2 = document.createElement('script');
+                s2.src = 'https://unpkg.com/@supabase/supabase-js@2';
+                s2.onload = function() { fim(!!window.supabase); };
+                s2.onerror = function() { fim(false); };
+                document.head.appendChild(s2);
+            };
+            document.head.appendChild(s);
+        });
+    }
+    async function iniciarSupabase() {
+        if (!SUPABASE_CONFIGURADO) { setStatusBanco('Banco: local (Supabase não configurado)'); try { window.__diag('Supabase: não configurado'); } catch (_) {} return; }
+        var ok = await carregarLibSupabase();
+        if (!ok || !window.supabase) { setStatusBanco('Banco: local — não consegui carregar a biblioteca do Supabase'); try { window.__diag('Supabase lib: FALHOU (CDN)'); } catch (_) {} return; }
+        try { supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY); } catch (e) { console.warn("Supabase não iniciou:", e); supabase = null; setStatusBanco('Banco: Supabase com erro — usando dados locais'); try { window.__diag('Supabase: erro ao iniciar'); } catch (_) {} return; }
+        try { window.__diag('Supabase lib: ok'); } catch (_) {}
+        await carregarDoSupabase();
     }
     let salaoIds = {}; // nome do salão -> uuid no Supabase
     let syncEmAndamento = false;
 
-    let dC = JSON.parse(localStorage.getItem('dC')) || [];
-    let dE = JSON.parse(localStorage.getItem('dE')) || [];
-    let dS = JSON.parse(localStorage.getItem('dS')) || {};
+    let dC = [], dE = [], dS = {};
+    try {
+        dC = JSON.parse(localStorage.getItem('dC')) || [];
+        dE = JSON.parse(localStorage.getItem('dE')) || [];
+        dS = JSON.parse(localStorage.getItem('dS')) || {};
+    } catch (e) {
+        console.warn('Dados locais corrompidos, começando vazio:', e);
+        try { window.__diag('Dados locais corrompidos'); } catch (_) {}
+        dC = []; dE = []; dS = {};
+    }
     // Custos antigos não tinham id; o Supabase precisa de um id uuid por custo
     dC.forEach(c => { if (!c.id) c.id = (crypto.randomUUID ? crypto.randomUUID() : 'c-' + Date.now() + '-' + Math.random()); });
     let carrinho = [];
@@ -558,10 +623,10 @@
         r.readAsText(i.files[0]);
     }
 
-    render();
+    try { render(); } catch (e) { console.warn('render inicial:', e); try { window.__diag('ERRO no render: ' + e.message); } catch (_) {} }
     // Se o Supabase estiver configurado, carrega os dados do banco (e envia os locais se o banco estiver vazio).
     // Se não estiver, continua usando só o localStorage, como antes.
-    if (supabase) carregarDoSupabase();
+    iniciarSupabase();
 </script>
 </body>
 </html>
