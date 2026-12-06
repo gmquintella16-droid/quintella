@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix3)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix4)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
         <button class="btn-backup" onclick="document.getElementById('imp').click()">📤 ABRIR</button>
@@ -115,7 +115,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix3)' ? 'Diagnóstico (v20261206-fix3): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix4)' ? 'Diagnóstico (v20261206-fix4): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -350,7 +350,9 @@ window.__diag('JS ok, trocar ok');
             return true;
         } catch (e) {
             console.warn('Carregar Supabase:', e);
-            setStatusBanco('Banco: erro ao carregar do Supabase — usando dados locais');
+            var msgCarregar = (e && e.message) ? e.message : String(e);
+            setStatusBanco('Banco: erro ao carregar — ' + msgCarregar.slice(0, 100));
+            try { window.__diag('Carregar falhou: ' + msgCarregar.slice(0, 100)); } catch (_) {}
             return false;
         }
     }
