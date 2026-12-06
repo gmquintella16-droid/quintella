@@ -87,10 +87,11 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix5)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix6)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
         <button class="btn-backup" onclick="document.getElementById('imp').click()">📤 ABRIR</button>
+        <button class="btn-backup" onclick="atualizarApp()">🔄 ATUALIZAR</button>
         <input type="file" id="imp" style="display:none" onchange="importar(this)">
     </div>
     
@@ -115,7 +116,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix5)' ? 'Diagnóstico (v20261206-fix5): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix6)' ? 'Diagnóstico (v20261206-fix6): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -626,6 +627,15 @@ window.__diag('JS ok, trocar ok');
     }
 
     function exportar() { const b = new Blob([JSON.stringify({dC, dE, dS})], {type: 'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'Backup_Quintella.json'; a.click(); }
+
+    // Botão ATUALIZAR: recarrega o app buscando a versão mais nova no servidor
+    // (o atalho da tela inicial não tem botão de recarregar do navegador).
+    // Ao abrir de novo, o app já baixa os dados mais recentes do Supabase.
+    function atualizarApp() {
+        if (typeof carrinho !== 'undefined' && carrinho.length && !confirm('Atualizar o app? O pedido em andamento será perdido.')) return;
+        var url = location.href.split('?')[0].split('#')[0];
+        location.href = url + '?v=' + Date.now();
+    }
     
     function importar(i) {
         const r = new FileReader();
