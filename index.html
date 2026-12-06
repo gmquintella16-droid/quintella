@@ -18,7 +18,7 @@
         .btn-menu { background: #fff; border: 1px solid #ddd; color: #888; padding: 10px 5px; border-radius: 8px; flex: 1; font-weight: bold; font-size: 0.55rem; text-transform: uppercase; white-space: nowrap; }
         .btn-menu.active { background: var(--ouro); color: white; border-color: var(--ouro); }
         .secao { background: #1a1a1a; padding: 12px; border-radius: 15px; display: none; color: #fff; overflow: hidden; }
-        .active { display: block; }
+        .secao.active { display: block; }
         .form-box { background: rgba(255,255,255,0.05); padding: 12px; border-radius: 12px; margin-bottom: 15px; }
         label { display: block; font-size: 9px; color: var(--ouro); margin-bottom: 4px; font-weight: bold; text-transform: uppercase; }
         input, select { background: #fff; border: 1px solid #ddd; color: #333; padding: 12px; border-radius: 8px; width: 100%; box-sizing: border-box; font-size: 15px; margin-bottom: 10px; }
@@ -285,7 +285,23 @@
         } catch (e) { console.warn('registrarVenda:', e); }
     }
 
-    function trocar(n, btn) { document.querySelectorAll('.secao').forEach(s => s.classList.remove('active')); document.querySelectorAll('.btn-menu').forEach(b => b.classList.remove('active')); document.getElementById('aba'+n).classList.add('active'); btn.classList.add('active'); render(); }
+    function trocar(n, btn) {
+        document.querySelectorAll('.secao').forEach(s => s.classList.remove('active'));
+        document.querySelectorAll('.btn-menu').forEach(b => b.classList.remove('active'));
+        const aba = document.getElementById('aba'+n);
+        if (aba) aba.classList.add('active');
+        if (btn) btn.classList.add('active');
+        try { render(); } catch(e) { console.warn('render:', e); }
+    }
+    window.trocar = trocar;
+    // Fallback: além do onclick inline, liga os botões do menu por JS,
+    // para a troca de aba funcionar mesmo se o onclick inline falhar.
+    (function ligarMenu() {
+        const ns = [1, 2, 4, 5, 3];
+        document.querySelectorAll('.btn-menu').forEach((b, i) => {
+            b.addEventListener('click', () => trocar(ns[i], b));
+        });
+    })();
     
     function autoSelect(idSelect, idDigitado) {
         const sel = document.getElementById(idSelect);
