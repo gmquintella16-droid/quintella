@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0, viewport-fit=cover">
     <title>Quintella Diamond</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
         :root { --ouro: #d4af37; --fundo-app: #f4f4f4; --verde: #2ecc71; --azul: #3498db; --vermelho: #e74c3c; --roxo: #9b59b6; }
         body { font-family: -apple-system, system-ui, sans-serif; background: var(--fundo-app); margin: 0; padding: 10px; padding-top: env(safe-area-inset-top); }
@@ -72,6 +73,7 @@
 
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
+    <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
         <button class="btn-backup" onclick="document.getElementById('imp').click()">📤 ABRIR</button>
@@ -157,15 +159,131 @@
 </div>
 
 <script>
+    // ===== CONFIGURAÇÃO SUPABASE - Quintella Diamond =====
+    // 1. Crie o projeto gratuito no Supabase (região São Paulo)
+    // 2. Rode o arquivo supabase_schema.sql no SQL Editor
+    // 3. Em Supabase > Settings > API, copie a Project URL e a chave anon (NUNCA a service_role)
+    // 4. Cole abaixo, no lugar de COLE_AQUI_...
+    const SUPABASE_URL = "COLE_AQUI_SUA_PROJECT_URL";
+    const SUPABASE_ANON_KEY = "COLE_AQUI_SUA_ANON_KEY";
+    const SUPABASE_CONFIGURADO = SUPABASE_URL.startsWith("http") && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
+    let supabase = null;
+    if (SUPABASE_CONFIGURADO && window.supabase) {
+        try { supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY); } catch(e) { console.warn("Supabase não iniciou:", e); supabase = null; }
+    }
+    let salaoIds = {}; // nome do salão -> uuid no Supabase
+    let syncEmAndamento = false;
+
     let dC = JSON.parse(localStorage.getItem('dC')) || [];
     let dE = JSON.parse(localStorage.getItem('dE')) || [];
     let dS = JSON.parse(localStorage.getItem('dS')) || {};
+    // Custos antigos não tinham id; o Supabase precisa de um id uuid por custo
+    dC.forEach(c => { if (!c.id) c.id = (crypto.randomUUID ? crypto.randomUUID() : 'c-' + Date.now() + '-' + Math.random()); });
     let carrinho = [];
     let idParaTroca = null;
 
     const m = v => v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
 
-    function salvarTudo() { localStorage.setItem('dC', JSON.stringify(dC)); localStorage.setItem('dE', JSON.stringify(dE)); localStorage.setItem('dS', JSON.stringify(dS)); }
+    function setStatusBanco(txt) { const el = document.getElementById('statusBanco'); if (el) el.innerText = txt; }
+
+    function salvarTudo() {
+        localStorage.setItem('dC', JSON.stringify(dC));
+        localStorage.setItem('dE', JSON.stringify(dE));
+        localStorage.setItem('dS', JSON.stringify(dS));
+        // Sincroniza em segundo plano, sem travar a tela. Se não houver Supabase, fica só local.
+        if (supabase) sincronizarSupabase();
+    }
+
+    async function sincronizarSupabase() {
+        if (!supabase || syncEmAndamento) return;
+        syncEmAndamento = true;
+        try {
+            if (dC.length) {
+                const { error } = await supabase.from('custos').upsert(dC.map(c => ({ id: c.id, descricao: c.n, valor_total: c.v, qtd_pecas: c.q })), { onConflict: 'id' });
+                if (error) console.warn('custos:', error.message);
+            }
+            if (dE.length) {
+                const { error } = await supabase.from('produtos').upsert(dE.map(p => ({ id: p.id, modelo: p.n, qtd: p.q, custo_compra: p.c, preco_venda: p.v, foto: p.f || null })), { onConflict: 'id' });
+                if (error) console.warn('produtos:', error.message);
+            }
+            // Salões + itens: recria os itens a cada sync (mais simples e fiel ao dS local)
+            for (const nome in dS) {
+                let salaoId = salaoIds[nome];
+                if (!salaoId) {
+                    const { data, error } = await supabase.from('saloes').upsert({ nome, comissao_pct: dS[nome].com }, { onConflict: 'nome' }).select('id').single();
+                    if (error) { console.warn('saloes:', error.message); continue; }
+                    salaoId = data.id; salaoIds[nome] = salaoId;
+                } else {
+                    await supabase.from('saloes').update({ comissao_pct: dS[nome].com }).eq('id', salaoId);
+                }
+                await supabase.from('salao_itens').delete().eq('salao_id', salaoId);
+                if (dS[nome].itens.length) {
+                    const { error } = await supabase.from('salao_itens').insert(dS[nome].itens.map(it => ({ salao_id: salaoId, produto_id: it.id, qtd: it.q, preco_venda: it.v, foto: it.f || null })));
+                    if (error) console.warn('salao_itens:', error.message);
+                }
+            }
+            setStatusBanco('Banco: Supabase conectado ✓ — sincronizado');
+        } catch (e) { console.warn('Sync Supabase:', e); setStatusBanco('Banco: Supabase com erro — usando dados locais'); }
+        syncEmAndamento = false;
+    }
+
+    async function carregarDoSupabase() {
+        if (!supabase) { setStatusBanco('Banco: local (Supabase não configurado) — cole a URL e a chave anon no topo do script'); return false; }
+        try {
+            setStatusBanco('Banco: carregando do Supabase...');
+            const [custos, produtos, saloes] = await Promise.all([
+                supabase.from('custos').select('*').order('created_at'),
+                supabase.from('produtos').select('*').order('id'),
+                supabase.from('saloes').select('*, salao_itens(*)').order('nome')
+            ]);
+            if (custos.error) throw custos.error;
+            if (produtos.error) throw produtos.error;
+            if (saloes.error) throw saloes.error;
+            // Só substitui os dados locais se o banco tiver alguma coisa.
+            // Se o banco estiver vazio e o celular tiver dados, envia os locais para o banco.
+            const temBanco = (custos.data.length || produtos.data.length || saloes.data.length);
+            if (!temBanco && (dC.length || dE.length || Object.keys(dS).length)) {
+                setStatusBanco('Banco: vazio — enviando seus dados locais para o Supabase...');
+                await sincronizarSupabase();
+                return true;
+            }
+            if (temBanco) {
+                dC = custos.data.map(c => ({ id: c.id, n: c.descricao, v: Number(c.valor_total), q: c.qtd_pecas }));
+                dE = produtos.data.map(p => ({ id: p.id, n: p.modelo, q: p.qtd, c: Number(p.custo_compra), v: Number(p.preco_venda), f: p.foto || '' }));
+                dS = {}; salaoIds = {};
+                for (const s of saloes.data) {
+                    salaoIds[s.nome] = s.id;
+                    dS[s.nome] = { com: Number(s.comissao_pct), itens: (s.salao_itens || []).map(it => {
+                        const prod = dE.find(p => p.id === it.produto_id);
+                        return { id: it.produto_id, n: prod ? prod.n : ('Peça ' + it.produto_id), q: it.qtd, c: prod ? prod.c : 0, v: Number(it.preco_venda), f: it.foto || (prod ? prod.f : '') };
+                    })};
+                }
+                localStorage.setItem('dC', JSON.stringify(dC));
+                localStorage.setItem('dE', JSON.stringify(dE));
+                localStorage.setItem('dS', JSON.stringify(dS));
+                setStatusBanco('Banco: Supabase conectado ✓');
+                render();
+                return true;
+            }
+            setStatusBanco('Banco: Supabase conectado ✓ — sem dados ainda');
+            return true;
+        } catch (e) {
+            console.warn('Carregar Supabase:', e);
+            setStatusBanco('Banco: erro ao carregar do Supabase — usando dados locais');
+            return false;
+        }
+    }
+
+    async function registrarVenda(tipo, salaoNome, itens, total) {
+        if (!supabase || !itens.length) return;
+        try {
+            let salaoId = salaoNome ? salaoIds[salaoNome] : null;
+            const { data: venda, error } = await supabase.from('vendas').insert({ tipo, salao_id: salaoId, total }).select('id').single();
+            if (error) { console.warn('vendas:', error.message); return; }
+            const { error: e2 } = await supabase.from('venda_itens').insert(itens.map(it => ({ venda_id: venda.id, produto_id: it.id, qtd: it.q, preco_unitario: it.v })));
+            if (e2) console.warn('venda_itens:', e2.message);
+        } catch (e) { console.warn('registrarVenda:', e); }
+    }
 
     function trocar(n, btn) { document.querySelectorAll('.secao').forEach(s => s.classList.remove('active')); document.querySelectorAll('.btn-menu').forEach(b => b.classList.remove('active')); document.getElementById('aba'+n).classList.add('active'); btn.classList.add('active'); render(); }
     
@@ -199,7 +317,7 @@
         salvarTudo(); render();
     }
 
-    function addC() { let n = document.getElementById('c_nome').value, v = parseFloat(document.getElementById('c_valor').value), q = parseInt(document.getElementById('c_qtd').value); if(n && v >= 0 && q > 0) { dC.push({n, v, q}); document.getElementById('c_nome').value = ''; document.getElementById('c_valor').value = ''; salvarTudo(); render(); } }
+    function addC() { let n = document.getElementById('c_nome').value, v = parseFloat(document.getElementById('c_valor').value), q = parseInt(document.getElementById('c_qtd').value); if(n && v >= 0 && q > 0) { dC.push({id: (crypto.randomUUID ? crypto.randomUUID() : 'c-' + Date.now()), n, v, q}); document.getElementById('c_nome').value = ''; document.getElementById('c_valor').value = ''; salvarTudo(); render(); } }
 
     function sugerir() { let f = getEmbalagemUn(), c = parseFloat(document.getElementById('p_custo').value) || 0; let ma = (parseFloat(document.getElementById('p_margem').value) || 0) / 100; if(c > 0) document.getElementById('p_venda').value = ((c + f) / (1 - (ma >= 1 ? 0.9 : ma))).toFixed(2); }
     function getEmbalagemUn() { let total = 0; dC.forEach(c => { total += (c.v / c.q); }); return total || 0; }
@@ -254,6 +372,9 @@
 
     function finalizarPedido() {
         if(!confirm("Finalizar venda?")) return;
+        const totalVenda = carrinho.reduce((s, c) => s + (c.v * c.q), 0);
+        const itensVenda = carrinho.map(c => ({ id: c.id, q: c.q, v: c.v }));
+        if (itensVenda.length) registrarVenda('direta', null, itensVenda, totalVenda);
         carrinho.forEach(c => { let p = dE.find(item => item.id === c.id); if(p) p.q -= c.q; });
         carrinho = []; salvarTudo(); render(); renderCarrinho(); alert("Venda realizada!");
     }
@@ -352,6 +473,11 @@
         
         if(!confirm("Deseja baixar apenas as vendas? As peças restantes continuarão no salão.")) return;
 
+        const itensVendidos = [];
+        let totalBaixa = 0;
+        dS[s].itens.forEach((it, i) => { const v = parseInt(document.getElementById(`v-${s}-${i}`).value) || 0; if (v > 0) { itensVendidos.push({ id: it.id, q: v, v: it.v }); totalBaixa += v * it.v; } });
+        if (itensVendidos.length) registrarVenda('salao_parcial', s, itensVendidos, totalBaixa);
+
         dS[s].itens.forEach((it, i) => {
             let v = parseInt(document.getElementById(`v-${s}-${i}`).value) || 0;
             it.q -= v; // Reduz apenas do saldo do salão
@@ -370,6 +496,11 @@
         let erro = false; dS[s].itens.forEach((it, i) => { if((parseInt(document.getElementById(`v-${s}-${i}`).value) || 0) > it.q) erro = true; }); 
         if(erro) { alert("Atenção: A quantidade vendida não pode ser maior que o saldo!"); return; } 
         if(!confirm("Fechar acerto total? O que não foi vendido voltará para o seu estoque principal.")) return; 
+
+        const itensVendidosF = [];
+        let totalFechamento = 0;
+        dS[s].itens.forEach((it, i) => { const v = parseInt(document.getElementById(`v-${s}-${i}`).value) || 0; if (v > 0) { itensVendidosF.push({ id: it.id, q: v, v: it.v }); totalFechamento += v * it.v; } });
+        if (itensVendidosF.length) registrarVenda('salao_total', s, itensVendidosF, totalFechamento);
         
         dS[s].itens.forEach((it, i) => { 
             let v = parseInt(document.getElementById(`v-${s}-${i}`).value) || 0; 
@@ -412,6 +543,9 @@
     }
 
     render();
+    // Se o Supabase estiver configurado, carrega os dados do banco (e envia os locais se o banco estiver vazio).
+    // Se não estiver, continua usando só o localStorage, como antes.
+    if (supabase) carregarDoSupabase();
 </script>
 </body>
 </html>
