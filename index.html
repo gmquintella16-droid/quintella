@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix13)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix14)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="atualizarApp()">🔄 ATUALIZAR</button>
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
@@ -125,7 +125,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix13)' ? 'Diagnóstico (v20261206-fix13): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix14)' ? 'Diagnóstico (v20261206-fix14): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -349,7 +349,7 @@ window.__diag('JS ok, trocar ok');
                     const totalLotesItens = Math.ceil(itens.length / 15);
                     for (let i = 0; i < itens.length; i += 15) {
                         const lote = itens.slice(i, i + 15);
-                        const { error } = await sbClient.from('salao_itens').insert(lote.map(it => ({ salao_id: salaoId, produto_id: it.id, qtd: it.q, preco_venda: it.v, foto: it.f || null })));
+                        const { error } = await sbClient.from('salao_itens').insert(lote.map(it => ({ salao_id: salaoId, produto_id: it.id, qtd: it.q, preco_venda: it.v })));
                         if (error) { erros.push('itens do salão ' + nome + ' (lote ' + (Math.floor(i / 15) + 1) + ' de ' + totalLotesItens + '): ' + error.message); break; }
                     }
                 }
@@ -368,14 +368,18 @@ window.__diag('JS ok, trocar ok');
         return null;
     }
 
-    async function carregarDoSupabase() {
+    async function carregarDoSupabase(tentativa) {
+        tentativa = tentativa || 1;
         if (!sbClient) { setStatusBanco('Banco: local (Supabase não configurado) — cole a URL e a chave anon no topo do script'); return false; }
         try {
             setStatusBanco('Banco: carregando do Supabase...');
+            // Carrega primeiro SEM as fotos: trazer todas as fotos em base64
+            // de uma vez (produtos + itens do salão) estoura o tempo limite
+            // do banco e o carregamento falha. As fotos vêm depois, em lotes.
             const [custos, produtos, saloes] = await Promise.all([
                 sbClient.from('custos').select('*').order('created_at'),
-                sbClient.from('produtos').select('*').order('id'),
-                sbClient.from('saloes').select('*, salao_itens(*)').order('nome')
+                sbClient.from('produtos').select('id, modelo, qtd, custo_compra, preco_venda').order('id'),
+                sbClient.from('saloes').select('id, nome, comissao_pct, salao_itens(id, produto_id, qtd, preco_venda)').order('nome')
             ]);
             if (custos.error) throw custos.error;
             if (produtos.error) throw produtos.error;
@@ -402,6 +406,9 @@ window.__diag('JS ok, trocar ok');
                 salvarLocais();
                 setStatusBanco('Banco: Supabase conectado ✓');
                 render();
+                // Busca as fotos em segundo plano, em lotes pequenos, e vai
+                // mostrando no catálogo conforme chegam.
+                carregarFotos();
                 return true;
             }
             setStatusBanco('Banco: Supabase conectado ✓ — sem dados ainda');
@@ -409,9 +416,40 @@ window.__diag('JS ok, trocar ok');
         } catch (e) {
             console.warn('Carregar Supabase:', e);
             var msgCarregar = (e && e.message) ? e.message : String(e);
+            // Se o banco demorou para responder, tenta mais uma vez.
+            if (/timeout/i.test(msgCarregar) && tentativa < 2) {
+                setStatusBanco('Banco: demorou para responder — tentando de novo...');
+                try { window.__diag('Carregar demorou — tentando de novo...'); } catch (_) {}
+                await new Promise(r => setTimeout(r, 3000));
+                return carregarDoSupabase(tentativa + 1);
+            }
             setStatusBanco('Banco: erro ao carregar — ' + msgCarregar.slice(0, 100));
             try { window.__diag('Carregar falhou: ' + msgCarregar.slice(0, 100)); } catch (_) {}
             return false;
+        }
+    }
+
+    async function carregarFotos() {
+        if (!sbClient || !dE.length) return;
+        // Fotos em lotes pequenos: 79 fotos de uma vez estouram o tempo
+        // limite do banco. Sem foto o app funciona normal — a foto é só
+        // o visual, então uma falha aqui não trava nada.
+        for (let i = 0; i < dE.length; i += 15) {
+            const lote = dE.slice(i, i + 15);
+            try {
+                const { data, error } = await sbClient.from('produtos').select('id, foto').in('id', lote.map(p => p.id));
+                if (error || !data) continue;
+                for (const row of data) {
+                    if (!row.foto) continue;
+                    const p = dE.find(x => x.id === row.id);
+                    if (p) p.f = row.foto;
+                    for (const nome in dS) {
+                        const it = dS[nome].itens.find(x => x.id === row.id);
+                        if (it) it.f = row.foto;
+                    }
+                }
+                try { render(); } catch (_) {}
+            } catch (_) { /* continua para o próximo lote */ }
         }
     }
 
@@ -735,20 +773,22 @@ window.__diag('JS ok, trocar ok');
             if (!ver.error && ver.data) totalBanco = ver.data.reduce((s, p) => s + (p.qtd || 0), 0);
             const totalLocal = dE.reduce((s, p) => s + (p.q || 0), 0);
             // Confere também as peças dentro dos salões.
-            const verItens = await sbClient.from('salao_itens').select('id');
-            let totalItensBanco = null;
-            if (!verItens.error && verItens.data) totalItensBanco = verItens.data.length;
+            const verItens = await sbClient.from('salao_itens').select('id, qtd');
+            let totalItensBanco = null, qtdItensBanco = 0;
+            if (!verItens.error && verItens.data) { totalItensBanco = verItens.data.length; qtdItensBanco = verItens.data.reduce((s, it) => s + (it.qtd || 0), 0); }
             const totalItensLocal = Object.values(dS).reduce((s, sal) => s + (sal.itens ? sal.itens.length : 0), 0);
+            const qtdItensLocal = Object.values(dS).reduce((s, sal) => s + (sal.itens ? sal.itens.reduce((a, it) => a + (it.q || 0), 0) : 0), 0);
+            const resumoBanco = totalBanco + ' peças no estoque central' + (qtdItensBanco ? ' e ' + qtdItensBanco + ' peças em salões' : '');
             if (totalBanco === null) {
                 setStatusBanco('Banco: enviado, mas não consegui conferir a contagem');
                 try { window.__diag('Enviar backup: sem verificação'); } catch (_) {}
                 return 'Enviei o backup, mas não consegui conferir quantas peças há no banco agora.' + (erros.length ? ' Avisos: ' + erros.join(' | ') : '');
             }
-            setStatusBanco('Banco: Supabase conectado ✓ — backup enviado (' + totalBanco + ' peças no banco)');
-            try { window.__diag('Backup enviado ao Supabase (' + totalBanco + ' peças no banco)'); } catch (_) {}
-            if (totalBanco !== totalLocal) return 'O banco agora tem ' + totalBanco + ' peças, mas o backup tinha ' + totalLocal + '. Algumas peças podem não ter subido.' + (erros.length ? ' Detalhes: ' + erros.join(' | ') : '');
+            setStatusBanco('Banco: Supabase conectado ✓ — backup enviado (' + resumoBanco + ')');
+            try { window.__diag('Backup enviado ao Supabase (' + resumoBanco + ')'); } catch (_) {}
+            if (totalBanco !== totalLocal) return 'O banco agora tem ' + totalBanco + ' peças no estoque central, mas o backup tinha ' + totalLocal + '. Algumas peças podem não ter subido.' + (erros.length ? ' Detalhes: ' + erros.join(' | ') : '');
             if (totalItensBanco !== null && totalItensBanco !== totalItensLocal) return 'O banco agora tem ' + totalItensBanco + ' peças em salões, mas o backup tinha ' + totalItensLocal + '. Algumas peças de salão podem não ter subido.' + (erros.length ? ' Detalhes: ' + erros.join(' | ') : '');
-            if (erros.length) return 'Backup enviado e conferido (' + totalBanco + ' peças no banco), com avisos: ' + erros.join(' | ');
+            if (erros.length) return 'Backup enviado e conferido (' + resumoBanco + '), com avisos: ' + erros.join(' | ');
             return null;
         } catch (e) {
             console.warn('Enviar backup:', e);
@@ -789,12 +829,13 @@ window.__diag('JS ok, trocar ok');
                 // Custos do backup não têm id; o Supabase precisa de um uuid.
                 dC.forEach(c => { if (!c.id) c.id = (crypto.randomUUID ? crypto.randomUUID() : 'c-' + Date.now() + '-' + Math.random()); });
                 const totalPecas = dE.reduce((s, p) => s + (p.q || 0), 0);
+                const qtdItensLocal = Object.values(dS).reduce((s, sal) => s + (sal.itens ? sal.itens.reduce((a, it) => a + (it.q || 0), 0) : 0), 0);
                 // Tenta guardar no celular; se não couber (86 peças com foto
                 // passam do limite do Safari), o backup continua na memória
                 // e vai para o Supabase do mesmo jeito — nada trava aqui.
                 localCheio = !salvarLocais();
                 render();
-                try { window.__diag('Backup lido: ' + dE.length + ' produtos (' + totalPecas + ' peças no total)' + (localCheio ? ' (não coube no armazenamento local)' : '')); } catch (_) {}
+                try { window.__diag('Backup lido: ' + dE.length + ' produtos (' + totalPecas + ' peças no estoque central' + (qtdItensLocal ? ' e ' + qtdItensLocal + ' peças em salões' : '') + ')' + (localCheio ? ' (não coube no armazenamento local)' : '')); } catch (_) {}
                 if (sbClient) {
                     mostrarMsg('⏳ Enviando backup...', 'Enviando ' + dE.length + ' produtos (' + totalPecas + ' peças) para o Supabase. Aguarde...', false);
                     // Se o envio travar na rede, não deixa a mensagem presa para sempre.
@@ -802,7 +843,7 @@ window.__diag('JS ok, trocar ok');
                         substituirBancoComLocal(),
                         new Promise(r => setTimeout(() => r('O envio demorou mais de 60 segundos e foi interrompido. Verifique a internet e tente de novo.'), 60000))
                     ]);
-                    if (!erro) mostrarMsg('✅ Backup enviado!', dE.length + ' produtos (' + totalPecas + ' peças) foram enviados para o Supabase e conferidos no banco.' + (localCheio ? ' Neste celular eles não couberam no armazenamento local, então o app vai buscar do banco sempre que abrir — é normal.' : '') + ' Agora é só apertar ATUALIZAR no outro celular.', true);
+                    if (!erro) mostrarMsg('✅ Backup enviado!', dE.length + ' produtos (' + totalPecas + ' peças no estoque central' + (qtdItensLocal ? ' e ' + qtdItensLocal + ' peças em salões' : '') + ') foram enviados para o Supabase e conferidos no banco.' + (localCheio ? ' Neste celular eles não couberam no armazenamento local, então o app vai buscar do banco sempre que abrir — é normal.' : '') + ' Agora é só apertar ATUALIZAR no outro celular.', true);
                     else mostrarMsg('⚠️ Não consegui enviar tudo', erro, true);
                 } else {
                     mostrarMsg('✅ Backup carregado', dE.length + ' produtos (' + totalPecas + ' peças) carregados neste celular.' + (localCheio ? ' Não couberam no armazenamento local, então podem sumir se fechar o app — é preciso conectar no Supabase para guardar.' : ' Sem conexão com o Supabase agora — ele envia quando conectar.'), true);
