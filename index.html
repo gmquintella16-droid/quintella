@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix10)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix11)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="atualizarApp()">🔄 ATUALIZAR</button>
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
@@ -125,7 +125,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix10)' ? 'Diagnóstico (v20261206-fix10): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix11)' ? 'Diagnóstico (v20261206-fix11): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -277,10 +277,28 @@ window.__diag('JS ok, trocar ok');
 
     function setStatusBanco(txt) { const el = document.getElementById('statusBanco'); if (el) el.innerText = txt; }
 
+    // Salva no armazenamento local sem quebrar o app se estiver cheio.
+    // O Safari limita o localStorage (cerca de 5 MB) e 86 peças com foto
+    // passam desse limite — aí setItem joga "The quota has been exceeded".
+    // Devolve true se salvou, false se não coube.
+    let avisoQuota = false;
+    function salvarLocal(chave, valor) {
+        try { localStorage.setItem(chave, valor); return true; }
+        catch (e) { console.warn('localStorage cheio (' + chave + '):', e); return false; }
+    }
+    function salvarLocais() {
+        const okC = salvarLocal('dC', JSON.stringify(dC));
+        const okE = salvarLocal('dE', JSON.stringify(dE));
+        const okS = salvarLocal('dS', JSON.stringify(dS));
+        if ((!okC || !okE || !okS) && !avisoQuota) {
+            avisoQuota = true;
+            try { window.__diag('Armazenamento local cheio — os dados ficam no Supabase'); } catch (_) {}
+        }
+        return okC && okE && okS;
+    }
+
     function salvarTudo() {
-        localStorage.setItem('dC', JSON.stringify(dC));
-        localStorage.setItem('dE', JSON.stringify(dE));
-        localStorage.setItem('dS', JSON.stringify(dS));
+        salvarLocais();
         // Sincroniza em segundo plano, sem travar a tela. Se não houver Supabase, fica só local.
         if (sbClient) sincronizarSupabase();
     }
@@ -359,9 +377,7 @@ window.__diag('JS ok, trocar ok');
                         return { id: it.produto_id, n: prod ? prod.n : ('Peça ' + it.produto_id), q: it.qtd, c: prod ? prod.c : 0, v: Number(it.preco_venda), f: it.foto || (prod ? prod.f : '') };
                     })};
                 }
-                localStorage.setItem('dC', JSON.stringify(dC));
-                localStorage.setItem('dE', JSON.stringify(dE));
-                localStorage.setItem('dS', JSON.stringify(dS));
+                salvarLocais();
                 setStatusBanco('Banco: Supabase conectado ✓');
                 render();
                 return true;
@@ -732,14 +748,16 @@ window.__diag('JS ok, trocar ok');
     function importar(i) {
         const r = new FileReader();
         r.onload = async (e) => {
+            let localCheio = false;
             try {
                 const d = JSON.parse(e.target.result);
                 dC = d.dC || []; dE = d.dE || []; dS = d.dS || {};
-                localStorage.setItem('dC', JSON.stringify(dC));
-                localStorage.setItem('dE', JSON.stringify(dE));
-                localStorage.setItem('dS', JSON.stringify(dS));
+                // Tenta guardar no celular; se não couber (86 peças com foto
+                // passam do limite do Safari), o backup continua na memória
+                // e vai para o Supabase do mesmo jeito — nada trava aqui.
+                localCheio = !salvarLocais();
                 render();
-                try { window.__diag('Backup lido: ' + dE.length + ' peças'); } catch (_) {}
+                try { window.__diag('Backup lido: ' + dE.length + ' peças' + (localCheio ? ' (não coube no armazenamento local)' : '')); } catch (_) {}
                 if (sbClient) {
                     mostrarMsg('⏳ Enviando backup...', 'Enviando ' + dE.length + ' peças para o Supabase. Aguarde...', false);
                     // Se o envio travar na rede, não deixa a mensagem presa para sempre.
@@ -747,10 +765,10 @@ window.__diag('JS ok, trocar ok');
                         substituirBancoComLocal(),
                         new Promise(r => setTimeout(() => r('O envio demorou mais de 60 segundos e foi interrompido. Verifique a internet e tente de novo.'), 60000))
                     ]);
-                    if (!erro) mostrarMsg('✅ Backup enviado!', dE.length + ' peças foram enviadas para o Supabase e conferidas no banco. Agora é só apertar ATUALIZAR no outro celular.', true);
+                    if (!erro) mostrarMsg('✅ Backup enviado!', dE.length + ' peças foram enviadas para o Supabase e conferidas no banco.' + (localCheio ? ' Neste celular elas não couberam no armazenamento local, então o app vai buscar do banco sempre que abrir — é normal.' : '') + ' Agora é só apertar ATUALIZAR no outro celular.', true);
                     else mostrarMsg('⚠️ Não consegui enviar tudo', erro, true);
                 } else {
-                    mostrarMsg('✅ Backup carregado', dE.length + ' peças carregadas neste celular. Sem conexão com o Supabase agora — ele envia quando conectar.', true);
+                    mostrarMsg('✅ Backup carregado', dE.length + ' peças carregadas neste celular.' + (localCheio ? ' Não couberam no armazenamento local, então podem sumir se fechar o app — é preciso conectar no Supabase para guardar.' : ' Sem conexão com o Supabase agora — ele envia quando conectar.'), true);
                 }
             } catch (err) {
                 console.warn('Importar:', err);
