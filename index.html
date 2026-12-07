@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix12)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix13)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="atualizarApp()">🔄 ATUALIZAR</button>
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
@@ -125,7 +125,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix12)' ? 'Diagnóstico (v20261206-fix12): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix13)' ? 'Diagnóstico (v20261206-fix13): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -257,6 +257,7 @@ window.__diag('JS ok, trocar ok');
     }
     let salaoIds = {}; // nome do salão -> uuid no Supabase
     let syncEmAndamento = false;
+    let syncPendente = false; // pediram outro envio enquanto um rodava
 
     let dC = [], dE = [], dS = {};
     try {
@@ -305,7 +306,9 @@ window.__diag('JS ok, trocar ok');
 
     async function sincronizarSupabase() {
         if (!sbClient) return 'Sem conexão com o Supabase.';
-        if (syncEmAndamento) return 'Sincronização já em andamento — tente de novo em instantes.';
+        // Se já há um envio em andamento, não descarta este: marca para
+        // enviar de novo quando o atual terminar, com os dados mais recentes.
+        if (syncEmAndamento) { syncPendente = true; return 'EM_ANDAMENTO'; }
         syncEmAndamento = true;
         const erros = [];
         try {
@@ -331,21 +334,36 @@ window.__diag('JS ok, trocar ok');
                 let salaoId = salaoIds[nome];
                 if (!salaoId) {
                     const { data, error } = await sbClient.from('saloes').upsert({ nome, comissao_pct: dS[nome].com }, { onConflict: 'nome' }).select('id').single();
-                    if (error) { console.warn('saloes:', error.message); continue; }
+                    if (error) { erros.push('salão ' + nome + ': ' + error.message); continue; }
                     salaoId = data.id; salaoIds[nome] = salaoId;
                 } else {
-                    await sbClient.from('saloes').update({ comissao_pct: dS[nome].com }).eq('id', salaoId);
+                    const { error: errUp } = await sbClient.from('saloes').update({ comissao_pct: dS[nome].com }).eq('id', salaoId);
+                    if (errUp) erros.push('salão ' + nome + ': ' + errUp.message);
                 }
-                await sbClient.from('salao_itens').delete().eq('salao_id', salaoId);
+                const { error: errDel } = await sbClient.from('salao_itens').delete().eq('salao_id', salaoId);
+                if (errDel) erros.push('itens do salão ' + nome + ' (apagar): ' + errDel.message);
                 if (dS[nome].itens.length) {
-                    const { error } = await sbClient.from('salao_itens').insert(dS[nome].itens.map(it => ({ salao_id: salaoId, produto_id: it.id, qtd: it.q, preco_venda: it.v, foto: it.f || null })));
-                    if (error) console.warn('salao_itens:', error.message);
+                    // Itens do salão também em lotes: 79 itens com foto de
+                    // uma vez estouram o limite e o salão fica vazio no banco.
+                    const itens = dS[nome].itens;
+                    const totalLotesItens = Math.ceil(itens.length / 15);
+                    for (let i = 0; i < itens.length; i += 15) {
+                        const lote = itens.slice(i, i + 15);
+                        const { error } = await sbClient.from('salao_itens').insert(lote.map(it => ({ salao_id: salaoId, produto_id: it.id, qtd: it.q, preco_venda: it.v, foto: it.f || null })));
+                        if (error) { erros.push('itens do salão ' + nome + ' (lote ' + (Math.floor(i / 15) + 1) + ' de ' + totalLotesItens + '): ' + error.message); break; }
+                    }
                 }
             }
             if (!erros.length) setStatusBanco('Banco: Supabase conectado ✓ — sincronizado');
             else setStatusBanco('Banco: Supabase conectado ✓ — sincronizado com avisos');
         } catch (e) { console.warn('Sync Supabase:', e); setStatusBanco('Banco: Supabase com erro — usando dados locais'); erros.push('sync: ' + (e.message || e)); }
         syncEmAndamento = false;
+        // Se pediram outro envio enquanto este rodava, envia de novo agora.
+        if (syncPendente) {
+            syncPendente = false;
+            const erroDepois = await sincronizarSupabase();
+            if (erroDepois && erroDepois !== 'EM_ANDAMENTO') erros.push(erroDepois);
+        }
         if (erros.length) { try { window.__diag('Sync ERRO: ' + erros.join(' | ')); } catch (_) {} return erros.join(' | '); }
         return null;
     }
@@ -698,8 +716,14 @@ window.__diag('JS ok, trocar ok');
             // Envia as peças do backup primeiro (em lotes) e só depois tenta
             // apagar do banco as peças que não estão no backup.
             salaoIds = {};
-            const errSync = await sincronizarSupabase();
-            if (errSync) erros.push(errSync);
+            let errSync = await sincronizarSupabase();
+            if (errSync === 'EM_ANDAMENTO') {
+                // Espera o envio em andamento terminar e tenta de novo.
+                let espera2 = 0;
+                while (syncEmAndamento && espera2 < 300) { await new Promise(r => setTimeout(r, 100)); espera2++; }
+                errSync = await sincronizarSupabase();
+            }
+            if (errSync && errSync !== 'EM_ANDAMENTO') erros.push(errSync);
             const idsLocais = dE.map(p => p.id);
             if (idsLocais.length) {
                 const rDel = await sbClient.from('produtos').delete().not('id', 'in', '(' + idsLocais.join(',') + ')');
@@ -710,6 +734,11 @@ window.__diag('JS ok, trocar ok');
             let totalBanco = null;
             if (!ver.error && ver.data) totalBanco = ver.data.reduce((s, p) => s + (p.qtd || 0), 0);
             const totalLocal = dE.reduce((s, p) => s + (p.q || 0), 0);
+            // Confere também as peças dentro dos salões.
+            const verItens = await sbClient.from('salao_itens').select('id');
+            let totalItensBanco = null;
+            if (!verItens.error && verItens.data) totalItensBanco = verItens.data.length;
+            const totalItensLocal = Object.values(dS).reduce((s, sal) => s + (sal.itens ? sal.itens.length : 0), 0);
             if (totalBanco === null) {
                 setStatusBanco('Banco: enviado, mas não consegui conferir a contagem');
                 try { window.__diag('Enviar backup: sem verificação'); } catch (_) {}
@@ -718,6 +747,7 @@ window.__diag('JS ok, trocar ok');
             setStatusBanco('Banco: Supabase conectado ✓ — backup enviado (' + totalBanco + ' peças no banco)');
             try { window.__diag('Backup enviado ao Supabase (' + totalBanco + ' peças no banco)'); } catch (_) {}
             if (totalBanco !== totalLocal) return 'O banco agora tem ' + totalBanco + ' peças, mas o backup tinha ' + totalLocal + '. Algumas peças podem não ter subido.' + (erros.length ? ' Detalhes: ' + erros.join(' | ') : '');
+            if (totalItensBanco !== null && totalItensBanco !== totalItensLocal) return 'O banco agora tem ' + totalItensBanco + ' peças em salões, mas o backup tinha ' + totalItensLocal + '. Algumas peças de salão podem não ter subido.' + (erros.length ? ' Detalhes: ' + erros.join(' | ') : '');
             if (erros.length) return 'Backup enviado e conferido (' + totalBanco + ' peças no banco), com avisos: ' + erros.join(' | ');
             return null;
         } catch (e) {
