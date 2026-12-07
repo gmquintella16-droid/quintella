@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix14)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix15)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="atualizarApp()">🔄 ATUALIZAR</button>
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
@@ -125,7 +125,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix14)' ? 'Diagnóstico (v20261206-fix14): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix15)' ? 'Diagnóstico (v20261206-fix15): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -302,6 +302,48 @@ window.__diag('JS ok, trocar ok');
         salvarLocais();
         // Sincroniza em segundo plano, sem travar a tela. Se não houver Supabase, fica só local.
         if (sbClient) sincronizarSupabase();
+    }
+
+    // fix15: apagar aqui apaga no banco também. O sync normal só faz
+    // upsert — sem apagar, o item apagado no celular voltava ao atualizar.
+    async function apagarNoBanco(tabela, coluna, valor) {
+        if (!sbClient || valor === undefined || valor === null) return;
+        try {
+            const { error } = await sbClient.from(tabela).delete().eq(coluna, valor);
+            if (error) { try { window.__diag('Apagar no banco (' + tabela + '): ' + error.message); } catch (_) {} }
+        } catch (e) { try { window.__diag('Apagar no banco (' + tabela + '): ' + (e.message || e)); } catch (_) {} }
+    }
+
+    function apagarCusto(i) {
+        if (!dC[i]) return;
+        const id = dC[i].id;
+        dC.splice(i, 1); salvarTudo(); render();
+        if (id) apagarNoBanco('custos', 'id', id);
+    }
+
+    async function apagarProduto(i) {
+        if (!dE[i]) return;
+        const p = dE[i];
+        // Tira a peça dos salões também: se ficar lá, o sync tentaria
+        // gravar o item do salão apontando para uma peça que não existe.
+        for (const nome in dS) {
+            dS[nome].itens = dS[nome].itens.filter(it => it.id !== p.id);
+            if (!dS[nome].itens.length) {
+                const sid = salaoIds[nome];
+                delete dS[nome];
+                if (sid) { delete salaoIds[nome]; apagarNoBanco('saloes', 'id', sid); }
+            }
+        }
+        dE.splice(i, 1); salvarTudo(); render();
+        // Itens do salão primeiro: o banco não deixa apagar a peça
+        // enquanto houver item de salão apontando para ela.
+        if (p.id) { await apagarNoBanco('salao_itens', 'produto_id', p.id); await apagarNoBanco('produtos', 'id', p.id); }
+    }
+
+    function apagarSalaoLocal(nome) {
+        const sid = salaoIds[nome];
+        delete dS[nome];
+        if (sid) { delete salaoIds[nome]; apagarNoBanco('saloes', 'id', sid); }
     }
 
     async function sincronizarSupabase() {
@@ -593,7 +635,7 @@ window.__diag('JS ok, trocar ok');
     function removerPecaSalao(nomeSalao, idItem) {
         if(!confirm("Remover do salão?")) return;
         let salao = dS[nomeSalao], idx = salao.itens.findIndex(i => i.id === idItem);
-        if(idx > -1) { let pE = dE.find(e => e.id === idItem); if(pE) pE.q += salao.itens[idx].q; salao.itens.splice(idx, 1); if(salao.itens.length === 0) delete dS[nomeSalao]; salvarTudo(); render(); }
+        if(idx > -1) { let pE = dE.find(e => e.id === idItem); if(pE) pE.q += salao.itens[idx].q; salao.itens.splice(idx, 1); if(salao.itens.length === 0) apagarSalaoLocal(nomeSalao); salvarTudo(); render(); }
     }
 
     function enviarWhatsApp(s) {
@@ -605,14 +647,14 @@ window.__diag('JS ok, trocar ok');
 
     function render() {
         let embUn = getEmbalagemUn(); document.getElementById('fixo').innerText = m(embUn);
-        let htmlC = '', subC = 0; dC.forEach((c, i) => { subC += c.v; htmlC += `<tr><td style="padding-left:10px">${c.n}</td><td><input type="number" class="input-edit" value="${c.v}" onchange="updateCustoReal(${i}, 'v', this.value)"></td><td><input type="number" class="input-edit" value="${c.q}" onchange="updateCustoReal(${i}, 'q', this.value)"></td><td>${m(c.v/c.q)}</td><td><button class="btn-del" onclick="dC.splice(${i},1);salvarTudo();render()">X</button></td></tr>`; });
+        let htmlC = '', subC = 0; dC.forEach((c, i) => { subC += c.v; htmlC += `<tr><td style="padding-left:10px">${c.n}</td><td><input type="number" class="input-edit" value="${c.v}" onchange="updateCustoReal(${i}, 'v', this.value)"></td><td><input type="number" class="input-edit" value="${c.q}" onchange="updateCustoReal(${i}, 'q', this.value)"></td><td>${m(c.v/c.q)}</td><td><button class="btn-del" onclick="if(confirm('Apagar?')){apagarCusto(${i})}">X</button></td></tr>`; });
         document.getElementById('listaC').innerHTML = htmlC;
         document.getElementById('subtotal_custos').innerText = "SUBTOTAL INVESTIDO: " + m(subC);
         
         let totE = 0, htmlE = '', htmlCat = '', htmlSel = '<option value="">Escolha...</option>', comSim = (parseFloat(document.getElementById('cat_com').value) || 0) / 100;
         dE.forEach((p, i) => {
             totE += p.q; let custoT = p.c + embUn; let mrg = p.v > 0 ? (((p.v - custoT) / p.v) * 100).toFixed(0) : 0;
-            htmlE += `<tr><td><button class="thumb-edit-btn" onclick="iniciarTrocaFoto(${p.id})"><img src="${p.f}" class="thumb"><div class="edit-badge">✎</div></button></td><td><b>${p.n}</b><br><small>ID: ${p.id}</small></td><td>${p.q}</td><td>${custoT.toFixed(2)}</td><td>${p.v.toFixed(2)}</td><td style="color:var(--verde)">${mrg}%</td><td><button class="btn-del" onclick="if(confirm('Apagar?')){dE.splice(${i},1);salvarTudo();render();}">X</button></td></tr>`;
+            htmlE += `<tr><td><button class="thumb-edit-btn" onclick="iniciarTrocaFoto(${p.id})"><img src="${p.f}" class="thumb"><div class="edit-badge">✎</div></button></td><td><b>${p.n}</b><br><small>ID: ${p.id}</small></td><td>${p.q}</td><td>${custoT.toFixed(2)}</td><td>${p.v.toFixed(2)}</td><td style="color:var(--verde)">${mrg}%</td><td><button class="btn-del" onclick="if(confirm('Apagar?')){apagarProduto(${i})}">X</button></td></tr>`;
             
             htmlCat += `
                 <div class="card-cat" onclick="abrirZoom(${p.id})">
@@ -681,7 +723,7 @@ window.__diag('JS ok, trocar ok');
         // Remove itens que zeraram
         dS[s].itens = dS[s].itens.filter(it => it.q > 0);
         
-        if(dS[s].itens.length === 0) delete dS[s];
+        if(dS[s].itens.length === 0) apagarSalaoLocal(s);
 
         salvarTudo(); render(); alert("Vendas baixadas! O saldo do salão foi atualizado.");
     }
@@ -702,7 +744,7 @@ window.__diag('JS ok, trocar ok');
             let p = dE.find(e => e.id === it.id); 
             if(p) p.q += (it.q - v); // Devolve a sobra pro estoque central
         }); 
-        delete dS[s]; salvarTudo(); render(); alert("Acerto finalizado e estoque central atualizado!");
+        apagarSalaoLocal(s); salvarTudo(); render(); alert("Acerto finalizado e estoque central atualizado!");
     }
     
     async function comprimirFoto(f) { 
