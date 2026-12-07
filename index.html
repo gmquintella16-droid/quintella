@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 <div class="container">
     <h1>Quintella Diamond 💎</h1>
     <div id="statusBanco" style="text-align:center;font-size:11px;color:#888;margin-bottom:10px">Banco: local (Supabase não configurado)</div>
-    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix9)</div>
+    <div id="diag" style="text-align:center;font-size:10px;color:#666;margin-bottom:10px">Diagnóstico: carregando… (v20261206-fix10)</div>
     <div class="backup-area">
         <button class="btn-backup" onclick="atualizarApp()">🔄 ATUALIZAR</button>
         <button class="btn-backup" onclick="exportar()">📥 BACKUP</button>
@@ -125,7 +125,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 // para as abas funcionarem mesmo que o script grande falhe.
 window.__diag = function(msg) {
     var el = document.getElementById('diag');
-    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix9)' ? 'Diagnóstico (v20261206-fix9): ' : el.textContent + ' | ') + msg;
+    if (el) el.textContent = (el.textContent === 'Diagnóstico: carregando… (v20261206-fix10)' ? 'Diagnóstico (v20261206-fix10): ' : el.textContent + ' | ') + msg;
 };
 window.addEventListener('error', function(e) {
     try { window.__diag('ERRO: ' + (e.message || 'erro de script')); } catch (_) {}
@@ -286,19 +286,27 @@ window.__diag('JS ok, trocar ok');
     }
 
     async function sincronizarSupabase() {
-        if (!sbClient || syncEmAndamento) return;
+        if (!sbClient) return 'Sem conexão com o Supabase.';
+        if (syncEmAndamento) return 'Sincronização já em andamento — tente de novo em instantes.';
         syncEmAndamento = true;
+        let erro = null;
         try {
-            if (dC.length) {
+            if (dC.length && !erro) {
                 const { error } = await sbClient.from('custos').upsert(dC.map(c => ({ id: c.id, descricao: c.n, valor_total: c.v, qtd_pecas: c.q })), { onConflict: 'id' });
-                if (error) console.warn('custos:', error.message);
+                if (error) erro = 'custos: ' + error.message;
             }
-            if (dE.length) {
-                const { error } = await sbClient.from('produtos').upsert(dE.map(p => ({ id: p.id, modelo: p.n, qtd: p.q, custo_compra: p.c, preco_venda: p.v, foto: p.f || null })), { onConflict: 'id' });
-                if (error) console.warn('produtos:', error.message);
+            if (dE.length && !erro) {
+                // Envia as peças em lotes pequenos: 86 peças com foto de uma vez
+                // podem estourar o limite de tamanho e o envio falha sem aviso.
+                const totalLotes = Math.ceil(dE.length / 15);
+                for (let i = 0; i < dE.length && !erro; i += 15) {
+                    const lote = dE.slice(i, i + 15);
+                    const { error } = await sbClient.from('produtos').upsert(lote.map(p => ({ id: p.id, modelo: p.n, qtd: p.q, custo_compra: p.c, preco_venda: p.v, foto: p.f || null })), { onConflict: 'id' });
+                    if (error) erro = 'produtos (lote ' + (Math.floor(i / 15) + 1) + ' de ' + totalLotes + '): ' + error.message;
+                }
             }
             // Salões + itens: recria os itens a cada sync (mais simples e fiel ao dS local)
-            for (const nome in dS) {
+            if (!erro) for (const nome in dS) {
                 let salaoId = salaoIds[nome];
                 if (!salaoId) {
                     const { data, error } = await sbClient.from('saloes').upsert({ nome, comissao_pct: dS[nome].com }, { onConflict: 'nome' }).select('id').single();
@@ -313,9 +321,11 @@ window.__diag('JS ok, trocar ok');
                     if (error) console.warn('salao_itens:', error.message);
                 }
             }
-            setStatusBanco('Banco: Supabase conectado ✓ — sincronizado');
-        } catch (e) { console.warn('Sync Supabase:', e); setStatusBanco('Banco: Supabase com erro — usando dados locais'); }
+            if (!erro) setStatusBanco('Banco: Supabase conectado ✓ — sincronizado');
+        } catch (e) { console.warn('Sync Supabase:', e); setStatusBanco('Banco: Supabase com erro — usando dados locais'); erro = 'sync: ' + (e.message || e); }
         syncEmAndamento = false;
+        if (erro) { try { window.__diag('Sync ERRO: ' + erro); } catch (_) {} }
+        return erro;
     }
 
     async function carregarDoSupabase() {
@@ -649,54 +659,106 @@ window.__diag('JS ok, trocar ok');
     // Envia o backup importado para o Supabase SUBSTITUINDO o que está no banco.
     // Sem isso, o backup ficava só no celular e o próximo ATUALIZAR baixava
     // de novo a versão antiga do banco por cima dele.
+    // Devolve null quando deu tudo certo, ou a mensagem exata do erro.
     async function substituirBancoComLocal() {
-        if (!sbClient) return false;
+        if (!sbClient) return 'Sem conexão com o Supabase (não consegui iniciar a conexão).';
         try {
+            // Espera uma sincronização em andamento terminar (até 10 segundos).
+            let espera = 0;
+            while (syncEmAndamento && espera < 100) { await new Promise(r => setTimeout(r, 100)); espera++; }
             setStatusBanco('Banco: enviando backup para o Supabase...');
-            // Apaga o conteúdo antigo (itens de salão primeiro, por causa das chaves).
-            // Se algum delete falhar (ex.: peça ligada a uma venda registrada),
-            // continua mesmo assim e o upsert abaixo garante os dados do backup.
-            await sbClient.from('salao_itens').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-            await sbClient.from('saloes').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-            await sbClient.from('produtos').delete().neq('id', -1);
-            await sbClient.from('custos').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+            try { window.__diag('Enviar backup: apagando banco antigo...'); } catch (_) {}
+            const erros = [];
+            const r1 = await sbClient.from('salao_itens').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+            if (r1.error) erros.push('salao_itens: ' + r1.error.message);
+            const r2 = await sbClient.from('saloes').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+            if (r2.error) erros.push('saloes: ' + r2.error.message);
+            const r3 = await sbClient.from('custos').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+            if (r3.error) erros.push('custos: ' + r3.error.message);
+            // Envia as peças do backup primeiro (em lotes) e só depois tenta
+            // apagar do banco as peças que não estão no backup.
             salaoIds = {};
-            await sincronizarSupabase();
-            setStatusBanco('Banco: Supabase conectado ✓ — backup enviado');
-            try { window.__diag('Backup enviado ao Supabase'); } catch (_) {}
-            return true;
+            const errSync = await sincronizarSupabase();
+            if (errSync) erros.push(errSync);
+            const idsLocais = dE.map(p => p.id);
+            if (idsLocais.length) {
+                const rDel = await sbClient.from('produtos').delete().not('id', 'in', '(' + idsLocais.join(',') + ')');
+                if (rDel.error) erros.push('limpeza das peças antigas: ' + rDel.error.message);
+            }
+            // Confere no banco quantas peças há agora — é a prova de que subiu.
+            const ver = await sbClient.from('produtos').select('qtd');
+            let totalBanco = null;
+            if (!ver.error && ver.data) totalBanco = ver.data.reduce((s, p) => s + (p.qtd || 0), 0);
+            const totalLocal = dE.reduce((s, p) => s + (p.q || 0), 0);
+            if (totalBanco === null) {
+                setStatusBanco('Banco: enviado, mas não consegui conferir a contagem');
+                try { window.__diag('Enviar backup: sem verificação'); } catch (_) {}
+                return 'Enviei o backup, mas não consegui conferir quantas peças há no banco agora.' + (erros.length ? ' Avisos: ' + erros.join(' | ') : '');
+            }
+            setStatusBanco('Banco: Supabase conectado ✓ — backup enviado (' + totalBanco + ' peças no banco)');
+            try { window.__diag('Backup enviado ao Supabase (' + totalBanco + ' peças no banco)'); } catch (_) {}
+            if (totalBanco !== totalLocal) return 'O banco agora tem ' + totalBanco + ' peças, mas o backup tinha ' + totalLocal + '. Algumas peças podem não ter subido.' + (erros.length ? ' Detalhes: ' + erros.join(' | ') : '');
+            if (erros.length) return 'Backup enviado e conferido (' + totalBanco + ' peças no banco), com avisos: ' + erros.join(' | ');
+            return null;
         } catch (e) {
             console.warn('Enviar backup:', e);
             setStatusBanco('Banco: erro ao enviar backup — ' + (e.message || e));
-            return false;
+            try { window.__diag('Enviar backup ERRO: ' + (e.message || e)); } catch (_) {}
+            return 'Erro ao enviar: ' + (e.message || e);
         }
     }
 
     // Mensagem grande no meio da tela, com botão OK (substitui o alert do navegador).
     function mostrarMsg(titulo, texto, mostrarOk) {
-        document.getElementById('modalTitulo').textContent = titulo;
-        document.getElementById('modalTexto').textContent = texto;
-        document.getElementById('modalOk').style.display = (mostrarOk === false) ? 'none' : 'inline-block';
-        document.getElementById('modalMsg').style.display = 'flex';
+        try {
+            const t = document.getElementById('modalTitulo');
+            const x = document.getElementById('modalTexto');
+            const ok = document.getElementById('modalOk');
+            const m = document.getElementById('modalMsg');
+            if (!t || !x || !ok || !m) throw new Error('janela de mensagem não encontrada na página');
+            t.textContent = titulo;
+            x.textContent = texto;
+            ok.style.display = (mostrarOk === false) ? 'none' : 'inline-block';
+            m.style.display = 'flex';
+        } catch (err) {
+            // Se a janela não abrir, deixa a mensagem visível na tela do app.
+            setStatusBanco(titulo + ' — ' + texto);
+            try { window.__diag(titulo + ': ' + texto); } catch (_) {}
+            try { alert(titulo + '\n' + texto); } catch (_) {}
+        }
     }
     function fecharMsg() { document.getElementById('modalMsg').style.display = 'none'; }
 
     function importar(i) {
         const r = new FileReader();
         r.onload = async (e) => {
-            const d = JSON.parse(e.target.result);
-            dC = d.dC || []; dE = d.dE || []; dS = d.dS || {};
-            localStorage.setItem('dC', JSON.stringify(dC));
-            localStorage.setItem('dE', JSON.stringify(dE));
-            localStorage.setItem('dS', JSON.stringify(dS));
-            render();
-            if (sbClient) {
-                mostrarMsg('⏳ Enviando backup...', 'Enviando ' + dE.length + ' peças para o Supabase. Aguarde...', false);
-                const ok = await substituirBancoComLocal();
-                if (ok) mostrarMsg('✅ Backup enviado!', dE.length + ' peças foram enviadas para o Supabase. Agora é só apertar ATUALIZAR no outro celular.', true);
-                else mostrarMsg('⚠️ Não consegui enviar', 'O backup ficou salvo neste celular, mas não subiu para o Supabase. Verifique a internet e tente de novo.', true);
-            } else {
-                mostrarMsg('✅ Backup carregado', dE.length + ' peças carregadas neste celular. Sem conexão com o Supabase agora — ele envia quando conectar.', true);
+            try {
+                const d = JSON.parse(e.target.result);
+                dC = d.dC || []; dE = d.dE || []; dS = d.dS || {};
+                localStorage.setItem('dC', JSON.stringify(dC));
+                localStorage.setItem('dE', JSON.stringify(dE));
+                localStorage.setItem('dS', JSON.stringify(dS));
+                render();
+                try { window.__diag('Backup lido: ' + dE.length + ' peças'); } catch (_) {}
+                if (sbClient) {
+                    mostrarMsg('⏳ Enviando backup...', 'Enviando ' + dE.length + ' peças para o Supabase. Aguarde...', false);
+                    // Se o envio travar na rede, não deixa a mensagem presa para sempre.
+                    const erro = await Promise.race([
+                        substituirBancoComLocal(),
+                        new Promise(r => setTimeout(() => r('O envio demorou mais de 60 segundos e foi interrompido. Verifique a internet e tente de novo.'), 60000))
+                    ]);
+                    if (!erro) mostrarMsg('✅ Backup enviado!', dE.length + ' peças foram enviadas para o Supabase e conferidas no banco. Agora é só apertar ATUALIZAR no outro celular.', true);
+                    else mostrarMsg('⚠️ Não consegui enviar tudo', erro, true);
+                } else {
+                    mostrarMsg('✅ Backup carregado', dE.length + ' peças carregadas neste celular. Sem conexão com o Supabase agora — ele envia quando conectar.', true);
+                }
+            } catch (err) {
+                console.warn('Importar:', err);
+                try { window.__diag('Importar ERRO: ' + (err.message || err)); } catch (_) {}
+                mostrarMsg('⚠️ Erro ao abrir o backup', 'Não consegui ler ou enviar o arquivo: ' + (err.message || err), true);
+            } finally {
+                // Limpa o campo para poder escolher o mesmo arquivo de novo.
+                try { i.value = ''; } catch (_) {}
             }
         };
         r.readAsText(i.files[0]);
